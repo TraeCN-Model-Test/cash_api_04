@@ -176,6 +176,11 @@ class ReportService:
         Returns:
             报表数据，包含收入、支出、结余、分类统计等
         """
+        # 验证时间维度参数
+        valid_dimensions = ["daily", "weekly", "monthly", "quarterly", "custom"]
+        if time_dimension not in valid_dimensions:
+            raise ValueError(f"无效的时间维度: {time_dimension}。可选值: {', '.join(valid_dimensions)}")
+        
         # 获取日期范围
         start_date, end_date, desc = ReportService._get_date_range(time_dimension, start, end)
 

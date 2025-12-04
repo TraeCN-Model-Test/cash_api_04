@@ -49,19 +49,7 @@ class TodoService:
 
         # 如果提供了截止时间，设置截止时间
         if todo_data.get("deadline"):
-            try:
-                # 支持多种时间格式
-                formats = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"]
-                for fmt in formats:
-                    try:
-                        todo.deadline = datetime.strptime(todo_data["deadline"], fmt)
-                        break
-                    except ValueError:
-                        continue
-                else:
-                    raise ValueError("截止时间格式不正确，请使用YYYY-MM-DD HH:MM:SS格式")
-            except ValueError as e:
-                raise e
+            todo.deadline = todo_data["deadline"]
 
         db.add(todo)
         db.commit()

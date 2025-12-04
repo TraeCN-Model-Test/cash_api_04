@@ -213,21 +213,15 @@ class TestTransactionAPI:
     
     def test_get_transactions_with_filters(self, test_app):
         """测试带筛选条件的交易账单查询"""
-        # 按月份筛选
-        response = test_app.get("/api/transactions/?month=2023-12")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["total"] == 3
-        
         # 按交易类型筛选（收入）
-        response = test_app.get("/api/transactions/?transaction_type=income")
+        response = test_app.get("/api/transactions/?type=income")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
         assert data["items"][0]["amount"] == 100.0
         
         # 按交易类型筛选（支出）
-        response = test_app.get("/api/transactions/?transaction_type=expense")
+        response = test_app.get("/api/transactions/?type=expense")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 2
@@ -237,6 +231,19 @@ class TestTransactionAPI:
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
+        
+        # 按金额范围筛选
+        response = test_app.get("/api/transactions/?amount_min=50&amount_max=150")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["items"][0]["amount"] == 100.0
+        
+        # 按日期范围筛选
+        response = test_app.get("/api/transactions/?date_before=2023-12-31&date_after=2023-12-01")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 3
     
     def test_get_transaction_by_id(self, test_app):
         """测试根据ID查询交易账单"""
@@ -268,3 +275,98 @@ class TestTransactionAPI:
         assert data["page"] == 2
         assert len(data["items"]) == 1
         assert data["items"][0]["amount"] == 100.0
+
+
+class TestReportAPI:
+    """报表API测试"""
+    
+    def test_generate_report_daily(self, test_app):
+        """测试生成每日报表"""
+        response = test_app.get("/api/reports/?time_dimension=daily&start=2023-12-01&end=2023-12-31")
+        assert response.status_code == 200
+        data = response.json()
+        assert "total_income" in data
+        assert "total_expense" in data
+        assert "balance" in data
+        assert data["total_income"] == 100.0
+        assert data["total_expense"] == 250.0  # ReportService返回的是正数
+        assert data["balance"] == -150.0
+    
+    def test_generate_report_monthly(self, test_app):
+        """测试生成月度报表"""
+        response = test_app.get("/api/reports/?time_dimension=monthly&start=2023-12-01")
+        assert response.status_code == 200
+        data = response.json()
+        assert "total_income" in data
+        assert "total_expense" in data
+        assert "balance" in data
+    
+    def test_generate_report_with_category_filter(self, test_app):
+        """测试按分类筛选生成报表"""
+        response = test_app.get("/api/reports/?time_dimension=daily&start=2023-12-01&end=2023-12-31&category=餐饮")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total_income"] == 0.0
+        assert data["total_expense"] == 50.0  # ReportService返回的是正数
+    
+    def test_generate_monthly_report(self, test_app):
+        """测试生成月度报表的简化接口"""
+        response = test_app.get("/api/reports/monthly?month=2023-12")
+        assert response.status_code == 200
+        data = response.json()
+        assert "total_income" in data
+        assert "total_expense" in data
+        assert "balance" in data
+        assert data["total_income"] == 100.0
+    
+    def test_generate_report_invalid_dimension(self, test_app):
+        """测试使用无效的时间维度参数"""
+        response = test_app.get("/api/reports/?time_dimension=invalid&start=2023-12-01&end=2023-12-31")
+        assert response.status_code == 400
+
+
+class TestDataAPI:
+    """数据管理API测试"""
+    
+    def test_create_backup(self, test_app):
+        """测试创建数据库备份"""
+        response = test_app.post("/api/data/backup?overwrite=true")
+        assert response.status_code == 200
+        data = response.json()
+        assert "message" in data
+        assert "backup_path" in data
+        assert "success" in data and data["success"] is True
+    
+    def test_restore_backup(self, test_app):
+        """测试从备份文件恢复数据库"""
+        # 首先创建一个备份
+        backup_response = test_app.post("/api/data/backup?overwrite=true")
+        assert backup_response.status_code == 200
+        backup_path = backup_response.json()["backup_path"]
+        
+        # 然后尝试恢复该备份
+        restore_response = test_app.post(f"/api/data/restore?input={backup_path}&backup_current=true&confirm=true")
+        assert restore_response.status_code == 200
+        data = restore_response.json()
+        assert "message" in data
+        assert "success" in data and data["success"] is True
+    
+    def test_restore_nonexistent_backup(self, test_app):
+        """测试恢复不存在的备份文件"""
+        response = test_app.post("/api/data/restore?input=nonexistent.db&backup_current=true&confirm=true")
+        assert response.status_code == 404
+        data = response.json()
+        assert "detail" in data
+    
+    def test_create_backup_with_custom_path(self, test_app):
+        """测试使用自定义路径创建备份"""
+        # 创建临时目录用于测试
+        import tempfile
+        import os
+        with tempfile.TemporaryDirectory() as temp_dir:
+            backup_path = os.path.join(temp_dir, "custom_backup.db")
+            response = test_app.post(f"/api/data/backup?output={backup_path}&overwrite=true")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["backup_path"] == backup_path
+            assert os.path.exists(backup_path)

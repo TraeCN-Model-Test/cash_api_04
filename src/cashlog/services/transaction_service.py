@@ -64,19 +64,7 @@ class TransactionService:
 
         # 如果提供了时间，设置时间
         if transaction_data.get("created_at"):
-            try:
-                # 支持多种时间格式
-                formats = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"]
-                for fmt in formats:
-                    try:
-                        transaction.created_at = datetime.strptime(transaction_data["created_at"], fmt)
-                        break
-                    except ValueError:
-                        continue
-                else:
-                    raise ValueError("时间格式不正确，请使用YYYY-MM-DD HH:MM:SS格式")
-            except ValueError as e:
-                raise e
+            transaction.created_at = transaction_data["created_at"]
 
         db.add(transaction)
         db.commit()
@@ -90,14 +78,59 @@ class TransactionService:
 
         Args:
             db: 数据库会话
-            filters: 查询条件，包括month、category、tags、transaction_type等
+            filters: 查询条件，包括type、category、tags、amount_min、amount_max、date_before、date_after等
 
         Returns:
             交易列表
         """
         query = db.query(Transaction)
 
-        # 按月份筛选
+        # 按交易类型筛选
+        transaction_type = filters.get("type") or filters.get("transaction_type")  # 兼容旧参数名
+        if transaction_type == "income":
+            query = query.filter(Transaction.amount > 0)
+        elif transaction_type == "expense":
+            query = query.filter(Transaction.amount < 0)
+
+        # 按分类筛选
+        if filters.get("category"):
+            query = query.filter(Transaction.category == filters["category"])
+
+        # 按金额范围筛选
+        if filters.get("amount_min") is not None:
+            try:
+                amount_min = float(filters["amount_min"])
+                query = query.filter(Transaction.amount >= amount_min)
+            except (ValueError, TypeError):
+                raise ValueError("最小金额需为数字")
+
+        if filters.get("amount_max") is not None:
+            try:
+                amount_max = float(filters["amount_max"])
+                query = query.filter(Transaction.amount <= amount_max)
+            except (ValueError, TypeError):
+                raise ValueError("最大金额需为数字")
+
+        # 按日期范围筛选
+        if filters.get("date_before"):
+            try:
+                date_before = datetime.strptime(filters["date_before"], "%Y-%m-%d")
+                # 设置为当天的23:59:59
+                date_before = date_before.replace(hour=23, minute=59, second=59)
+                query = query.filter(Transaction.created_at <= date_before)
+            except ValueError:
+                raise ValueError("截止日期格式应为YYYY-MM-DD")
+
+        if filters.get("date_after"):
+            try:
+                date_after = datetime.strptime(filters["date_after"], "%Y-%m-%d")
+                # 设置为当天的00:00:00
+                date_after = date_after.replace(hour=0, minute=0, second=0)
+                query = query.filter(Transaction.created_at >= date_after)
+            except ValueError:
+                raise ValueError("开始日期格式应为YYYY-MM-DD")
+
+        # 按月份筛选（兼容旧参数）
         if filters.get("month"):
             month = filters["month"]
             # 验证月份格式
@@ -117,23 +150,12 @@ class TransactionService:
             except ValueError:
                 raise ValueError("月份格式应为YYYY-MM")
 
-        # 按分类筛选
-        if filters.get("category"):
-            query = query.filter(Transaction.category == filters["category"])
-
         # 按标签筛选（包含任一标签即可）
         if filters.get("tags"):
             tags = filters["tags"].split(",")
             tag_filters = [Transaction.tags.like(f"%{tag.strip()}%") for tag in tags if tag.strip()]
             if tag_filters:
                 query = query.filter(or_(*tag_filters))
-
-        # 按交易类型筛选
-        transaction_type = filters.get("transaction_type")
-        if transaction_type == "income":
-            query = query.filter(Transaction.amount > 0)
-        elif transaction_type == "expense":
-            query = query.filter(Transaction.amount < 0)
 
         # 按时间排序
         query = query.order_by(Transaction.created_at.desc())
